@@ -248,14 +248,20 @@ class CodeBuddyProvider internal constructor(
     }.getOrNull() ?: 2L
 
     override fun creditInfo(account: ProviderAccount): CreditInfo? {
-        val credential = parse(account) ?: return null
+        var credential = parse(account) ?: return null
         return try {
-            val (status, text) = postJson(
-                "${billingBase(credential)}$PATH_USER_RESOURCE",
-                credential,
-                userResourceBody(),
-                billingHeaders(credential),
-            )
+            var (status, text) = fetchUserResource(credential)
+            // 401/403 = 认证失败。额度刷新本身不做保鲜（见 GatewayEngine.refreshCredits），
+            // 所以凭证过期或 expiresAt 估算失准时，这里是唯一的自愈机会：强制刷一次再重试一次。
+            if (status == 401 || status == 403) {
+                val renewed = forceRefreshCredential(account)?.let { parse(it) }
+                if (renewed != null) {
+                    credential = renewed
+                    val retried = fetchUserResource(credential)
+                    status = retried.first
+                    text = retried.second
+                }
+            }
             if (status !in 200..299) {
                 return CreditInfo(
                     0,
@@ -903,14 +909,18 @@ class CodeBuddyProvider internal constructor(
 
     /** WorkBuddy 的额度包明细（周期额度 / 容量包）。 */
     override fun creditPacks(account: ProviderAccount): List<QuotaPack> {
-        val credential = parse(account) ?: return emptyList()
+        var credential = parse(account) ?: return emptyList()
         return try {
-            val (status, text) = postJson(
-                "${billingBase(credential)}$PATH_USER_RESOURCE",
-                credential,
-                userResourceBody(),
-                billingHeaders(credential),
-            )
+            var (status, text) = fetchUserResource(credential)
+            if (status == 401 || status == 403) {
+                val renewed = forceRefreshCredential(account)?.let { parse(it) }
+                if (renewed != null) {
+                    credential = renewed
+                    val retried = fetchUserResource(credential)
+                    status = retried.first
+                    text = retried.second
+                }
+            }
             if (status !in 200..299) return emptyList()
             val data = envelopeData(text) ?: return emptyList()
             val accounts = data.objOrNull("Response")?.objOrNull("Data")
@@ -1407,7 +1417,28 @@ class CodeBuddyProvider internal constructor(
      * 只报状态码无法定位（同一个 500 可能来自完全不同的原因），所以原文一律带出来。
      */
     private fun failure(prefix: String, endpoint: Endpoint, url: String, status: Int, body: String): String =
-        "$prefix（${endpoint.label} $url）HTTP $status" + describeBody(body).ifEmpty { "（响应体为空）" }
+        if (status == 401 || status == 403) {
+            // 上游网关（apisix）鉴权不过时回的是整页 HTML，原样贴给用户只是一坨噪声。
+            // 这里直接说结论：这个账号得重新登录。
+            "$prefix（${endpoint.label}）HTTP $status：登录已失效，请重新登录该账号"
+        } else {
+            "$prefix（${endpoint.label} $url）HTTP $status" + describeBody(body).ifEmpty { "（响应体为空）" }
+        }
+
+    /** 打一次 get-user-resource，返回 (状态码, 响应体)。 */
+    private fun fetchUserResource(credential: Credential): Pair<Int, String> = postJson(
+        "${billingBase(credential)}$PATH_USER_RESOURCE",
+        credential,
+        userResourceBody(),
+        billingHeaders(credential),
+    )
+
+    /** 强制刷一次凭证（不看 expiresAt）。失败返回 null，绝不抛。 */
+    private fun forceRefreshCredential(account: ProviderAccount): ProviderAccount? = try {
+        refreshAccount(account, FORCE_REFRESH_SKEW_SECONDS)
+    } catch (_: Exception) {
+        null
+    }
 
     private fun userResourceBody(): String {
         val format = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
@@ -1610,6 +1641,13 @@ class CodeBuddyProvider internal constructor(
          * 取 30 分钟：足够避开「每请求都刷」的频率放大，又不会短到把上游额度刷爆。
          */
         internal const val REFRESH_FALLBACK_TTL_SECONDS = 1800L
+
+        /**
+         * 「强制刷新」用的偏移：大到任何未过期的凭证也会被视为临期，从而真的去刷一次。
+         *
+         * 只在拿到 401/403 之后用——此时旧凭证已被上游判死，再护着没有意义。
+         */
+        internal const val FORCE_REFRESH_SKEW_SECONDS = 100L * 365 * 24 * 3600
 
         const val PATH_AUTH_STATE = "/v2/plugin/auth/state"
         const val PATH_AUTH_TOKEN = "/v2/plugin/auth/token"
@@ -2006,8 +2044,11 @@ internal fun uuid4(): String = java.util.UUID.randomUUID().toString()
  */
 private fun describeBody(body: String): String {
     if (body.isBlank()) return ""
-    val obj = runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull()
+    val trimmed = body.trim()
+    // 网关（apisix / openresty）在鉴权失败或限流时回的是整页 HTML，截 160 字贴进提示同样是噪声。
+    if (trimmed.startsWith("<")) return "：上游网关返回了 HTML 错误页（多半是鉴权失败或限流）"
+    val obj = runCatching { JsonParser.parseString(trimmed).asJsonObject }.getOrNull()
     val message = obj?.firstString("msg", "message", "desc", "error") ?: ""
     if (message.isNotEmpty()) return "：$message"
-    return "：${body.trim().take(160)}"
+    return "：${trimmed.take(160)}"
 }
