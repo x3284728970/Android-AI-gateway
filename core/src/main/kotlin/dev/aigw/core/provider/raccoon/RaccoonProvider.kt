@@ -82,7 +82,16 @@ class RaccoonProvider(
             return ProviderModelCatalogView(emptyList(), fromFallback = false, error = "")
         }
         return try {
-            val models = fetchModels(credential)
+            val models = try {
+                fetchModels(credential)
+            } catch (e: IllegalStateException) {
+                // 401/403 = 凭证失效：强制刷一次再重试一次，之后才认命。
+                // 模型目录是用户进 App 最先触发的上游调用，不自愈的话只会看到一句 HTTP 401。
+                if (!isAuthFailure(e.message)) throw e
+                val renewed = account?.let { forceRefreshCredential(it) }?.let { parse(it) }
+                if (renewed == null) throw e
+                fetchModels(renewed)
+            }
             if (models.isEmpty()) {
                 ProviderModelCatalogView(emptyList(), fromFallback = false, error = "上游返回空模型列表")
             } else {
@@ -599,9 +608,33 @@ class RaccoonProvider(
 
     // ------------------------------------------------------------------ 上游
 
+    /**
+     * 模型接口失败的可读原因。
+     *
+     * 401/403 只有一个含义：凭证失效——上游此时回的是 `AUTH_ACCESS_TOKEN_MISSING` 之类的 JSON，
+     * 但对用户没意义，直接说「重新登录」。其余状态码带上游给的 message，方便判断是限流还是改口径。
+     */
+    private fun modelErrorOf(status: Int, text: String): String {
+        if (status == 401 || status == 403) return "登录已失效，请重新登录该账号（HTTP $status）"
+        val obj = runCatching { JsonParser.parseString(text).asJsonObject }.getOrNull()
+        val message = obj?.firstString("message", "msg", "biz_code", "error").orEmpty()
+        return if (message.isEmpty()) "模型接口 HTTP $status" else "模型接口 HTTP $status：$message"
+    }
+
+    /** 异常是否由「凭证失效」引起（[modelErrorOf] 拼出来的那两句）。 */
+    private fun isAuthFailure(message: String?): Boolean =
+        message != null && (message.contains("HTTP 401") || message.contains("HTTP 403"))
+
+    /** 强制刷一次凭证（不看 expiresAt）。失败返回 null，绝不抛。 */
+    private fun forceRefreshCredential(account: ProviderAccount): ProviderAccount? = try {
+        refreshAccount(account, FORCE_REFRESH_SKEW_SECONDS)
+    } catch (_: Exception) {
+        null
+    }
+
     private fun fetchModels(credential: Credential): List<ProviderModel> {
         val (status, text) = getJson("$host$PATH_MODELS", jsonHeaders(credential))
-        if (status !in 200..299) throw IllegalStateException("模型接口 HTTP $status")
+        if (status !in 200..299) throw IllegalStateException(modelErrorOf(status, text))
         val root = runCatching { JsonParser.parseString(text).asJsonObject }.getOrNull()
             ?: throw IllegalStateException("模型响应不是合法 JSON")
         // 上游目录结构不稳定（data 可能是数组，也可能嵌套在任意键下），递归找「最像模型列表」的数组。
@@ -897,6 +930,12 @@ class RaccoonProvider(
 
         /** 默认模型（官网标注为「默认」的 Raccoon Chat）。 */
         const val DEFAULT_MODEL = "raccoon-chat-ml-5-5"
+
+        /**
+         * 「强制刷新」用的偏移：大到任何未过期凭证也算临期，从而真的去刷一次。
+         * 只在拿到 401/403 之后用——旧凭证已被上游判死，再护着没有意义。
+         */
+        internal const val FORCE_REFRESH_SKEW_SECONDS = 100L * 365 * 24 * 3600
 
         private const val CONNECT_TIMEOUT_MS = 30_000
         private const val READ_TIMEOUT_MS = 300_000
