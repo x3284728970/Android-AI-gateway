@@ -734,9 +734,11 @@ class AppViewModel(
             // 没有可用账号的供应商不参与报错：它们本来就拉不到目录，模型列表里也已经隐藏，
             // 再把「未登录」挂到页头只会让人以为出故障了（有账号的那些才值得报）。
             val activeProviders = _state.value.accounts.filter { it.usable }.map { it.providerId }.toSet()
+            // 报错里用供应商显示名（「小浣熊」）而不是内部 id（「raccoon」）——用户在界面上从没见过 id。
+            val providerNames = _state.value.providers.associate { it.id to it.displayName }
             val providerError = catalog.failures.entries
                 .filter { it.key in activeProviders }
-                .joinToString("；") { "${it.key}：${it.value}" }
+                .joinToString("；") { "${providerNames[it.key] ?: it.key}：${it.value}" }
             _state.value = _state.value.copy(
                 models = catalog.models,
                 modelsLoading = false,
