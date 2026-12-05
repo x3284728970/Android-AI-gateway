@@ -3,7 +3,6 @@ package dev.aigw.app.ui.providers.cline
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Button
@@ -21,7 +20,6 @@ import androidx.compose.ui.unit.dp
 import dev.aigw.app.ui.OutlineActionButton
 import dev.aigw.app.ui.SectionCard
 import dev.aigw.app.ui.SectionLabel
-import dev.aigw.app.ui.accountStatusText
 import dev.aigw.app.ui.providers.ProviderUi
 import dev.aigw.app.ui.providers.ProviderUiActions
 import dev.aigw.core.pool.AccountStatus
@@ -37,7 +35,8 @@ object ClineUi : ProviderUi {
 
     override val id: String = "cline"
 
-    override val managesOwnAccounts: Boolean get() = true
+    /** 登录入口自定义，账号列表交给通用卡（含删除 / 启停 / 优先级）。 */
+    override val managesOwnAccounts: Boolean get() = false
 
     override fun description() = "Cline（cline.bot），WorkOS 设备授权或 API Key，含免费档与 Cline Pass 模型"
 
@@ -99,15 +98,6 @@ object ClineUi : ProviderUi {
                         Text("导入")
                     }
                 }
-            }
-
-            if (accounts.isNotEmpty()) {
-                Text(
-                    text = accounts.joinToString("、") { accountStatusText(it) },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
             }
         }
     }

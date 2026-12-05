@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material3.Button
@@ -22,7 +21,6 @@ import androidx.compose.ui.unit.dp
 import dev.aigw.app.ui.OutlineActionButton
 import dev.aigw.app.ui.SectionCard
 import dev.aigw.app.ui.SectionLabel
-import dev.aigw.app.ui.accountStatusText
 import dev.aigw.app.ui.providers.ProviderUi
 import dev.aigw.app.ui.providers.ProviderUiActions
 import dev.aigw.core.pool.AccountStatus
@@ -40,7 +38,11 @@ object CatPawUi : ProviderUi {
 
     override val id: String = "catpaw"
 
-    override val managesOwnAccounts: Boolean get() = true
+    /**
+     * 登录入口自定义，账号列表交给通用卡（ProviderDetailScreen）：
+     * 自管时这里是唯一出口，漏写删除按钮就变成「账号加得进、删不掉」。
+     */
+    override val managesOwnAccounts: Boolean get() = false
 
     override fun description() = "美团妙手 CatPaw，网页登录，支持 LongCat / GLM / DeepSeek / Kimi 等模型（仅文本对话）"
 
@@ -102,15 +104,6 @@ object CatPawUi : ProviderUi {
                         Text("导入")
                     }
                 }
-            }
-
-            if (accounts.isNotEmpty()) {
-                Text(
-                    text = accounts.joinToString("、") { accountStatusText(it) },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
             }
         }
     }

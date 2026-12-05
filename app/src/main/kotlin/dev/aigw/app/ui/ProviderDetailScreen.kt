@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.google.gson.JsonObject
 import dev.aigw.app.ui.providers.ProviderUiActions
 import dev.aigw.app.ui.providers.ProviderUiRegistry
+import dev.aigw.core.provider.ProviderCapability
 /**
  * 供应商详情：登录入口 + 账号列表 + 专属设置。
  *
@@ -216,7 +217,10 @@ fun ProviderDetailScreen(
                 PagedAccountList(accounts, keyOf = { it.uid }) { pageIndex, account ->
                     AccountRow(account, ui, actions, index = pageIndex)
                 }
-                OutlineActionButton("刷新额度") { actions.onRefreshCredits(providerId, null) }
+                // 只有声明了额度能力的供应商才有可刷的东西：其余点了只会弹「不支持额度刷新」
+                if (info?.capabilities?.contains(ProviderCapability.CREDIT_REFRESH) == true) {
+                    OutlineActionButton("刷新额度") { actions.onRefreshCredits(providerId, null) }
+                }
             }
         }
 

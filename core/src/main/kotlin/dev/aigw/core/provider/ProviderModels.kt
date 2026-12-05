@@ -14,6 +14,14 @@ data class ProviderModelCatalogView(
     val models: List<ProviderModel>,
     val fromFallback: Boolean,
     val error: String,
+    /**
+     * 目录接口明确判了凭证失效（401/403 或上游的失效码）。
+     *
+     * 与 [error] 的区别：[error] 是给人看的文案，这里是给引擎看的信号——命中时先强制刷新
+     * 一次凭证再试（Cline/CodeBuddy 这类有刷新链的能自愈），刷不出来就把账号标成「凭证失效」，
+     * 否则界面一直显示「可用」，用户不知道要重登哪一个号。
+     */
+    val sessionDead: Boolean = false,
 )
 
 /** 账号额度/积分快照。 */

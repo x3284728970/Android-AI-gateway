@@ -163,16 +163,22 @@ class CatPawProvider(
             15_000,
         ) ?: return fallback("模型目录请求失败")
         if (!response.ok) {
+            val dead = response.status == 401 || response.status == 403
             return fallback(
-                if (response.status == 401) "登录态已过期，请重新登录妙手"
+                if (dead) "登录态已过期，请重新登录妙手"
                 else "模型目录 HTTP ${response.status}",
+                sessionDead = dead,
             )
         }
         val root = runCatching { JsonParser.parseString(response.body).asJsonObject }.getOrNull()
             ?: return fallback("模型目录返回非 JSON")
         val code = root.get("code")?.takeIf { it.isJsonPrimitive }?.asInt
         if (code != null && code != 0 && code != 200) {
-            return fallback(if (code == 4010 || code == 4011) "登录态已过期，请重新登录妙手" else "模型目录业务拒绝（code=$code）")
+            val dead = code == 4010 || code == 4011
+            return fallback(
+                if (dead) "登录态已过期，请重新登录妙手" else "模型目录业务拒绝（code=$code）",
+                sessionDead = dead,
+            )
         }
         val rows = root.arrayOrNull("data") ?: return fallback("模型目录缺少 data")
         val models = mutableListOf<ProviderModel>()
@@ -220,7 +226,7 @@ class CatPawProvider(
         return number
     }
 
-    private fun fallback(error: String): ProviderModelCatalogView {
+    private fun fallback(error: String, sessionDead: Boolean = false): ProviderModelCatalogView {
         val models = CatPawConstants.FALLBACK_MODELS.map { modelId ->
             ProviderModel(
                 id = modelId,
@@ -228,7 +234,7 @@ class CatPawProvider(
                 extra = if (CatPawConstants.acceptsImage(modelId)) mapOf("vision" to "true") else emptyMap(),
             )
         }
-        return ProviderModelCatalogView(models, true, error)
+        return ProviderModelCatalogView(models, true, error, sessionDead = sessionDead)
     }
 
     override fun resolveModel(requested: String): String {

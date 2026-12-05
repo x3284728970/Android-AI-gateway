@@ -1867,10 +1867,34 @@ class GatewayEngine(
         )
     }
 
-    /** 用给定账号拉一份模型目录；凭证临期或已过期时先做一次安全的 refreshAccount 保鲜。 */
+    /**
+     * 用给定账号拉一份模型目录；凭证临期或已过期时先做一次安全的 refreshAccount 保鲜。
+     *
+     * 目录接口明确报凭证失效（[ProviderModelCatalogView.sessionDead]）时再**强制**刷一次：
+     * Cline（WorkOS 刷新链）、CodeBuddy 这类能当场自愈；刷不出来说明 token 真的死了，
+     * 把账号标成「凭证失效」并回存状态——否则界面上它一直显示「可用」，
+     * 用户只会看到模型页反复报「登录态已过期」，却不知道去重登哪一个账号。
+     */
     private fun fetchCatalog(provider: Provider, picked: ProviderAccount?): ProviderModelCatalogView {
-        val account = picked?.let { freshAccount(provider, it) }
-        return withRates(provider.id, provider.listModels(account))
+        if (picked == null) return withRates(provider.id, provider.listModels(null))
+        val account = freshAccount(provider, picked)
+        var view = provider.listModels(account)
+        if (view.sessionDead) {
+            val renewed = runCatching {
+                provider.refreshAccount(account, FORCE_REFRESH_SKEW_SECONDS)
+            }.getOrNull()
+            if (renewed != null) {
+                pool.saveAccount(renewed)
+                view = provider.listModels(renewed)
+            }
+            if (view.sessionDead) {
+                val uid = renewed?.uid?.takeIf { it.isNotEmpty() } ?: account.uid
+                val reason = view.error.ifEmpty { "凭证失效，需重新登录" }
+                pool.disable(provider.id, uid, reason)
+                logWarn("模型目录凭证失效（${provider.id}/${account.nickname.ifEmpty { uid }}）：$reason")
+            }
+        }
+        return withRates(provider.id, view)
     }
 
     /**
@@ -2436,6 +2460,14 @@ class GatewayEngine(
 
         /** 自动补刷额度的同账号最小间隔：对话连发时不打爆上游积分接口。 */
         private const val AUTO_CREDIT_REFRESH_MIN_INTERVAL_MS = 10_000L
+
+        /**
+         * 目录接口报凭证失效时的强制刷新偏移：给到「一百年后」，等价于「不管剩多久都刷」。
+         *
+         * 与 CodeBuddy/Raccoon 里同名常量同一套思路：正常保鲜按 [GatewaySettings.refreshSkewSeconds]
+         * 判断，午夜 401 说明本地记的过期时间不可信，只能无条件刷一次再试。
+         */
+        private const val FORCE_REFRESH_SKEW_SECONDS = 100L * 365 * 24 * 3600
 
         /**
          * 批量动作的默认并发度：6 个账号同时打上游，是「吞吐较 3 明显提升」又「不齐发触发风控」

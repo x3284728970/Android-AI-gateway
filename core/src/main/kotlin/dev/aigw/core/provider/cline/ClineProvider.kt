@@ -186,21 +186,29 @@ class ClineProvider(
 
     override fun listModels(account: ProviderAccount?): ProviderModelCatalogView {
         if (account == null) return ProviderModelCatalogView(emptyList(), false, "")
-        val models = fetchCatalog()
-        if (models.isEmpty()) {
+        val catalog = fetchCatalog()
+        if (catalog.models.isEmpty()) {
+            // 两个目录都 401 才算凭证失效：多半只挂了一个，另一个成功时不该把账号判死
+            val dead = catalog.sessionDead
             return ProviderModelCatalogView(
                 ClineConstants.FALLBACK_MODELS.map { ProviderModel(it, prettify(it), extra = rateExtraOf(it)) },
                 true,
-                "Cline 模型目录拉取失败，显示内置清单",
+                if (dead) "登录已失效，请重新登录 Cline" else "Cline 模型目录拉取失败，显示内置清单",
+                sessionDead = dead,
             )
         }
-        return ProviderModelCatalogView(models, false, "")
+        return ProviderModelCatalogView(catalog.models, false, "")
     }
 
+    /** 一次目录拉取的结果；[sessionDead] 表示目录接口回了 401/403。 */
+    private data class CatalogFetch(val models: List<ProviderModel>, val sessionDead: Boolean)
+
     /** 推荐目录（含免费 / Pass 分组）+ 云端全量目录（含上下文与输入能力），按 id 去重合并。 */
-    private fun fetchCatalog(): List<ProviderModel> {
+    private fun fetchCatalog(): CatalogFetch {
         val seen = LinkedHashMap<String, ProviderModel>()
+        var sessionDead = false
         val (status, text) = getJson(ClineConstants.API + ClineConstants.RECOMMENDED_PATH, 15_000)
+        if (status == 401 || status == 403) sessionDead = true
         if (status in 200..299) {
             val root = runCatching { JsonParser.parseString(text).asJsonObject }.getOrNull()
             val feed = root?.objOrNull("data") ?: root
@@ -226,6 +234,7 @@ class ClineProvider(
             }
         }
         val (cStatus, cText) = getJson(ClineConstants.API + ClineConstants.CATALOG_PATH, 20_000)
+        if (cStatus == 401 || cStatus == 403) sessionDead = true
         if (cStatus in 200..299) {
             val parsed = runCatching { JsonParser.parseString(cText) }.getOrNull()
             val list = when {
@@ -262,7 +271,7 @@ class ClineProvider(
                 seen[modelId] = merged
             }
         }
-        return seen.values.toList()
+        return CatalogFetch(seen.values.toList(), sessionDead)
     }
 
     /** 推荐目录里的一项：兼容「纯字符串」与「对象」两种下发形态。 */
