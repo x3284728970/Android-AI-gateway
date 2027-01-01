@@ -186,15 +186,37 @@ fun ModelsScreen(state: AppUiState, viewModel: AppViewModel) {
                 )
             }
 
-            if (state.modelsError.isNotEmpty()) {
+            // 逐家失败原因：State 里已经记了每个供应商的 Failed 原因，不展示的话
+            // 用户只能看到一句汇总串，分不清是「无账号」还是「拉取报错」，也就无从排查。
+            val failedProviders = state.modelLoadStates.entries.filter { it.value is ModelLoadState.Failed }
+            if (failedProviders.isNotEmpty() || state.modelsError.isNotEmpty()) {
                 SectionCard(enterIndex = 0, modifier = Modifier.padding(top = 14.dp)) {
-                    Text(
-                        text = "拉取模型目录时有报错：${state.modelsError}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                    // 页头的刷新是图标，报错时不一定能被发现；这里给一个明确的重试入口
-                    OutlineActionButton("重新拉取") { viewModel.refreshModels(forceRefresh = true) }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "拉取模型目录时有报错",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        if (failedProviders.isNotEmpty()) {
+                            for ((providerId, load) in failedProviders) {
+                                val reason = (load as ModelLoadState.Failed).reason
+                                val name = state.providerOf(providerId)?.displayName ?: providerId
+                                Text(
+                                    text = "$name：${reason.ifEmpty { "拉取失败" }}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = state.modelsError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        OutlineActionButton("重新拉取") { viewModel.refreshModels(forceRefresh = true) }
+                    }
                 }
             }
         }

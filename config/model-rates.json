@@ -1,13 +1,14 @@
 {
   "_comment": "网关助手 模型倍率远程表。App 每 12 小时自动拉一次（也支持模型页手动刷新）。改这里不必发版。字段：base=折扣前基准倍率，discounted=当前仍有效的折扣后倍率，tag=折扣条件，source=数据来源（官方/公告/实测/内置/上游），note=口径说明。0 表示免费。catpaw 故意留空：妙手没有公开倍率表，实际倍率由模型目录的 rateMultiplier 现场给出，写死一个数字反而会误导。",
-  "version": 3,
-  "updated": "2026-11-26",
+  "version": 4,
+  "updated": "2027-01-01",
   "sources": {
-    "trae_official": "docs.trae.cn/ide_limited-time-discount-for-builtin-models（2026-11-26 核对）",
-    "trae_community": "forum.trae.cn 173840（2026-08 实测汇总）、175814 / 178015 / 178262（官方公告）",
+    "trae_official": "docs.trae.cn/ide_limited-time-discount-for-builtin-models（2027-01-01 核对）",
+    "trae_community": "forum.trae.cn 181856（2026-09-20 实测）、613705/608727/612852（2026-12 新模型公告）",
     "cline": "api.cline.bot/api/v1/ai/cline/recommended-models 与 /ai/cline/models（免登录，2026-11-26 核对）",
     "today": "无公开倍率接口（/v1/pricing/status 需登录且不含倍率），沿用 App 内置值并标注为「内置」",
-    "codebuddy": "模型目录的 credits 字段，运行时现场读取"
+    "codebuddy": "模型目录的 credits 字段，运行时现场读取",
+    "trae_live": "get_detail_param.display_contact_config.consumption_rate.data.rate（现场优先，兼容对象/JSON字符串）"
   },
   "providers": {
     "trae": {
@@ -201,6 +202,44 @@
         "base": 0,
         "source": "官方",
         "note": "仅内置模型消耗积分，自定义模型不消耗积分"
+      },
+      "seed-2.2-turbo": {
+        "base": 0.22,
+        "discounted": 0.05,
+        "tag": "会员2.5折",
+        "source": "官方",
+        "note": "docs.trae.cn；付费会员全时段 2.5 折。全量用户 5 折活动已于 2026-12-30 到期"
+      },
+      "doubao-seed-2.2-turbo": {
+        "base": 0.22,
+        "discounted": 0.05,
+        "tag": "会员2.5折",
+        "source": "官方",
+        "note": "同一模型的 Doubao- 前缀写法"
+      },
+      "deepseek-v4.1-flash-1214": {
+        "base": 0.12,
+        "discounted": 0.06,
+        "tag": "空闲5折",
+        "source": "官方",
+        "note": "docs.trae.cn；V4.1 系列按工作日忙时/空闲时段计费，忙时 0.12×、空闲 0.06×"
+      },
+      "deepseek-v4.1-flash-1214-official": {
+        "base": 0.12,
+        "discounted": 0.06,
+        "tag": "空闲5折",
+        "source": "官方",
+        "note": "同一模型的 official 后缀写法"
+      },
+      "glm-5.3-flashx": {
+        "base": 0.06,
+        "source": "实测",
+        "note": "Trae 社区 IDE 实时倍率实测（forum.trae.cn 181856，2026-09-20）；现场目录倍率优先"
+      },
+      "kimi-k2.8-preview": {
+        "base": 0.98,
+        "source": "实测",
+        "note": "Trae 社区 IDE 实时倍率实测（forum.trae.cn 181856，2026-09-20）；现场目录倍率优先"
       }
     },
     "today": {

@@ -13,7 +13,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -76,7 +75,7 @@ fun ApiSettingsScreen(state: AppUiState, viewModel: AppViewModel, onBack: () -> 
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("同时监听局域网", modifier = Modifier.weight(1f))
-                Switch(
+                AppSwitch(
                     checked = settings.exposeLan,
                     onCheckedChange = { viewModel.updateSettings(settings.copy(exposeLan = it)) },
                 )
@@ -84,7 +83,7 @@ fun ApiSettingsScreen(state: AppUiState, viewModel: AppViewModel, onBack: () -> 
             if (settings.exposeLan) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "局域网内其它设备也能访问。已开启「无 Key 调用」时，局域网请求仍要求带 Key（本机不受影响）。",
+                    text = "局域网内其它设备也能访问。开启「无 Key 调用」后局域网请求同样免 Key，请注意网络环境可信。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -105,7 +104,7 @@ fun ApiSettingsScreen(state: AppUiState, viewModel: AppViewModel, onBack: () -> 
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("无 Key 调用", modifier = Modifier.weight(1f))
-                Switch(
+                AppSwitch(
                     checked = settings.allowNoKey,
                     onCheckedChange = { viewModel.updateSettings(settings.copy(allowNoKey = it)) },
                 )
@@ -161,7 +160,7 @@ fun ApiSettingsScreen(state: AppUiState, viewModel: AppViewModel, onBack: () -> 
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(
+                AppSwitch(
                     checked = settings.onlyUsableModels,
                     onCheckedChange = { viewModel.updateSettings(settings.copy(onlyUsableModels = it)) },
                 )

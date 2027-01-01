@@ -514,6 +514,23 @@ class TraeModelCatalogTest {
     }
 
     @Test
+    fun `解析上游实时倍率兼容对象与 JSON 字符串`() {
+        val raw = """
+            {"config_info_list":[
+              {"config_name":"seed-2.2-turbo","display_config":{"display_name":"Seed 2.2 Turbo"},
+               "display_contact_config":{"consumption_rate":{"enable":true,"data":{"rate":0.22}}}},
+              {"config_name":"kimi-k3","display_config":{"display_name":"Kimi K3"},
+               "display_contact_config":"{\"consumption_rate\":{\"enable\":true,\"data\":{\"rate\":1.83}}}"},
+              {"config_name":"hidden","display_contact_config":{"consumption_rate":{"enable":false,"data":{"rate":9}}}}
+            ]}
+        """.trimIndent()
+        val models = TraePayloadModels.parse(raw)
+        assertEquals(0.22, models[0].liveRate)
+        assertEquals(1.83, models[1].liveRate)
+        assertEquals(null, models[2].liveRate)
+    }
+
+    @Test
     fun `上下文窗口取上游 max_input_tokens 缺失时不编造`() {
         // 131072 曾是本地写死的固定值，而上游明明给了 max_input_tokens，必须读上游；
         // 上游没给时只能记 0（界面据此不展示），不能拿一个常量冒充。

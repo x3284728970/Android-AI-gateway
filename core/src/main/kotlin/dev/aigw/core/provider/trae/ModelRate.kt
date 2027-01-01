@@ -5,9 +5,9 @@ import java.util.Locale
 /**
  * 模型的积分消耗倍率（相对基准的计费倍数，数字越大扣积分越快）。
  *
- * 上游 `get_detail_param` **不返回**倍率字段（已核对两份独立实现：trae2api-web 的
- * `FetchModels` 与 cli2api 的 `catalog.go` 都只解析 config_name / display_name /
- * context_window 等，没有任何价格或倍率字段），所以这里是一张**本地维护的参考表**。
+ * 上游 `get_detail_param` 的模型目录可能带
+ * `display_contact_config.consumption_rate.data.rate`；运行时会优先读取这个现场值。
+ * 这里仍保留一张**本地维护的参考表**，用于旧接口、缺字段账号或目录异常时兜底。
  *
  * 取值优先级：官方文档 > 官方社区公告（模型上新帖）> 社区实测。每条都记来源，
  * 因为倍率会随官方调价、活动折扣、会员档位、忙闲时段变化——官方文档也明确写着

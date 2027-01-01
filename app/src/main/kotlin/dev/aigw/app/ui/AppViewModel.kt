@@ -15,14 +15,22 @@ import androidx.lifecycle.viewModelScope
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import dev.aigw.app.data.ApkInstaller
+import dev.aigw.app.data.CrashReporter
 import dev.aigw.app.data.KeepAlive
 import dev.aigw.app.data.KeepAliveStatus
 import dev.aigw.app.data.UpdateNotifier
 import dev.aigw.app.gatewayEngine
+import dev.aigw.app.diagnosticDir
 import dev.aigw.app.updateApkDir
+import dev.aigw.app.ui.theme.Md3Contrast
+import dev.aigw.app.ui.theme.MiuixColorSpec
+import dev.aigw.app.ui.theme.MiuixPaletteStyle
 import dev.aigw.app.ui.theme.ThemeMode
+import dev.aigw.app.ui.theme.UiStyle
 import dev.aigw.app.ui.theme.defaultAppColors
 import dev.aigw.app.ui.theme.formatHex
+import dev.aigw.app.ui.theme.md3DefaultSeed
+import dev.aigw.app.ui.theme.miuixDefaultKeyColor
 import dev.aigw.app.ui.theme.parseHexColor
 import dev.aigw.app.service.GatewayService
 import dev.aigw.app.service.GatewayTileService
@@ -61,6 +69,9 @@ import dev.aigw.core.update.MirrorSpeedTest
 import dev.aigw.core.update.UpdateRepository
 import dev.aigw.core.update.UpdateSources
 import dev.aigw.core.usage.CallRecord
+import dev.aigw.core.usage.DiagnosticInput
+import dev.aigw.core.usage.DiagnosticReport
+import dev.aigw.core.usage.DiagnosticReportBuilder
 import dev.aigw.core.usage.LogLine
 import dev.aigw.core.usage.StorageAudit
 import dev.aigw.core.usage.StorageReport
@@ -85,6 +96,9 @@ private const val GOLD_PERSIST_DEBOUNCE_MS = 300L
 
 /** 项目仓库地址（GitHub）。 */
 private const val PROJECT_URL = "https://github.com/x3284728970/Android-AI-gateway"
+
+/** 新 Issue 链接的长度上限：留出余量，GitHub 与浏览器会在 8K 附近截断。 */
+private const val ISSUE_URL_MAX_CHARS = 6_000
 
 /** 外观偏好：动态取色、明暗模式、页面底色与金色渐变两端。 */
 class AppearanceStore(private val store: KeyValueStore) {
@@ -134,13 +148,20 @@ class AppearanceStore(private val store: KeyValueStore) {
         store.write(KEY_GOLD_END, hex)
     }
 
-    /** 清空全部自定义外观，恢复默认。 */
+    /** 清空全部自定义外观，恢复默认（含界面风格）。 */
     fun reset() {
         store.delete(KEY_MODE)
         store.delete(KEY_BG)
         store.delete(KEY_GOLD_START)
         store.delete(KEY_GOLD_END)
         store.delete(KEY_FLOATING_NAV)
+        store.delete(KEY_UI_STYLE)
+        store.delete(KEY_MD3_SEED)
+        store.delete(KEY_MD3_CONTRAST)
+        store.delete(KEY_MIUIX_KEY)
+        store.delete(KEY_MIUIX_PALETTE)
+        store.delete(KEY_MIUIX_SPEC)
+        store.delete(KEY_MIUIX_DYNAMIC)
     }
 
     /**
@@ -155,9 +176,71 @@ class AppearanceStore(private val store: KeyValueStore) {
         store.write(KEY_FLOATING_NAV, if (enabled) "1" else "0")
     }
 
+    /** 界面风格；未写过或值非法时回落默认黑金。 */
+    fun uiStyle(): UiStyle = when (store.read(KEY_UI_STYLE)) {
+        "miuix" -> UiStyle.Miuix
+        "md3" -> UiStyle.Md3
+        else -> UiStyle.Default
+    }
+
+    fun setUiStyle(style: UiStyle) {
+        store.write(
+            KEY_UI_STYLE,
+            when (style) {
+                UiStyle.Miuix -> "miuix"
+                UiStyle.Md3 -> "md3"
+                UiStyle.Default -> "default"
+            },
+        )
+    }
+
+    /** MD3 源色（hex）；未写过或非法时回落 M3 基线紫。 */
+    fun md3SeedHex(): String = store.read(KEY_MD3_SEED) ?: DEFAULT_MD3_SEED
+
+    fun setMd3SeedHex(hex: String) {
+        store.write(KEY_MD3_SEED, hex)
+    }
+
+    /** MD3 对比度档位；未写过或非法时回落标准。 */
+    fun md3Contrast(): Md3Contrast = Md3Contrast.of(store.read(KEY_MD3_CONTRAST))
+
+    fun setMd3Contrast(contrast: Md3Contrast) {
+        store.write(KEY_MD3_CONTRAST, contrast.name)
+    }
+
+    /** Miuix 主题色（hex）；未写过或非法时回落 HyperOS 蓝。 */
+    fun miuixKeyHex(): String = store.read(KEY_MIUIX_KEY) ?: DEFAULT_MIUIX_KEY
+
+    fun setMiuixKeyHex(hex: String) {
+        store.write(KEY_MIUIX_KEY, hex)
+    }
+
+    /** Miuix 色板风格；未写过或非法时回落 TonalSpot。 */
+    fun miuixPaletteStyle(): MiuixPaletteStyle = MiuixPaletteStyle.of(store.read(KEY_MIUIX_PALETTE))
+
+    fun setMiuixPaletteStyle(style: MiuixPaletteStyle) {
+        store.write(KEY_MIUIX_PALETTE, style.name)
+    }
+
+    /** Miuix 色彩规格；未写过或非法时回落 Spec2021。 */
+    fun miuixColorSpec(): MiuixColorSpec = MiuixColorSpec.of(store.read(KEY_MIUIX_SPEC))
+
+    fun setMiuixColorSpec(spec: MiuixColorSpec) {
+        store.write(KEY_MIUIX_SPEC, spec.name)
+    }
+
+    /** Miuix 是否跟随系统壁纸取色（Android 12+）。 */
+    fun miuixDynamicColor(): Boolean = store.read(KEY_MIUIX_DYNAMIC) == "1"
+
+    fun setMiuixDynamicColor(enabled: Boolean) {
+        store.write(KEY_MIUIX_DYNAMIC, if (enabled) "1" else "0")
+    }
+
     companion object {
         const val DEFAULT_GOLD_START = "#D4A843"
         const val DEFAULT_GOLD_END = "#B88A20"
+        const val DEFAULT_MD3_SEED = "#6750A4"
+        const val DEFAULT_MIUIX_KEY = "#3482FF"
 
         private const val KEY_DYNAMIC = "settings/appearance.dynamicColor"
         private const val KEY_MODE = "settings/appearance.themeMode"
@@ -165,6 +248,13 @@ class AppearanceStore(private val store: KeyValueStore) {
         private const val KEY_GOLD_START = "settings/appearance.goldStartHex"
         private const val KEY_GOLD_END = "settings/appearance.goldEndHex"
         private const val KEY_FLOATING_NAV = "settings/appearance.floatingNavBar"
+        private const val KEY_UI_STYLE = "settings/appearance.uiStyle"
+        private const val KEY_MD3_SEED = "settings/appearance.md3SeedHex"
+        private const val KEY_MD3_CONTRAST = "settings/appearance.md3Contrast"
+        private const val KEY_MIUIX_KEY = "settings/appearance.miuixKeyHex"
+        private const val KEY_MIUIX_PALETTE = "settings/appearance.miuixPaletteStyle"
+        private const val KEY_MIUIX_SPEC = "settings/appearance.miuixColorSpec"
+        private const val KEY_MIUIX_DYNAMIC = "settings/appearance.miuixDynamicColor"
     }
 }
 
@@ -380,6 +470,20 @@ data class AppUiState(
     val homeHidden: Set<HomeWidget> = emptySet(),
     /** 底部导航是否悬浮（主题设置里的开关，默认关闭）。 */
     val floatingNavBar: Boolean = false,
+    /** 界面风格：默认黑金、Miuix（HyperOS）或 MD3（Material 3）。 */
+    val uiStyle: UiStyle = UiStyle.Default,
+    /** MD3 源色（Material 3 色彩体系的 seed）。 */
+    val md3Seed: Color = md3DefaultSeed,
+    /** MD3 对比度档位。 */
+    val md3Contrast: Md3Contrast = Md3Contrast.Standard,
+    /** Miuix 主题色（默认 HyperOS 蓝）。 */
+    val miuixKeyColor: Color = miuixDefaultKeyColor,
+    /** Miuix 色板风格。 */
+    val miuixPaletteStyle: MiuixPaletteStyle = MiuixPaletteStyle.TonalSpot,
+    /** Miuix 色彩规格。 */
+    val miuixColorSpec: MiuixColorSpec = MiuixColorSpec.Spec2021,
+    /** Miuix 是否跟随系统壁纸取色。 */
+    val miuixDynamicColor: Boolean = false,
 ) {
     /** 某个供应商的账号。 */
     fun accountsOf(providerId: String): List<AccountStatus> = accounts.filter { it.providerId == providerId }
@@ -446,6 +550,13 @@ class AppViewModel(
             homeOrder = homeLayout.order(),
             homeHidden = homeLayout.hidden(),
             floatingNavBar = appearance.floatingNavBar(),
+            uiStyle = appearance.uiStyle(),
+            md3Seed = parseHexColor(appearance.md3SeedHex()) ?: md3DefaultSeed,
+            md3Contrast = appearance.md3Contrast(),
+            miuixKeyColor = parseHexColor(appearance.miuixKeyHex()) ?: miuixDefaultKeyColor,
+            miuixPaletteStyle = appearance.miuixPaletteStyle(),
+            miuixColorSpec = appearance.miuixColorSpec(),
+            miuixDynamicColor = appearance.miuixDynamicColor(),
         ),
     )
     val state: StateFlow<AppUiState> = _state.asStateFlow()
@@ -1230,15 +1341,22 @@ class AppViewModel(
         }
     }
 
-    /** 恢复默认外观（明暗模式、页面底色、金色渐变、悬浮底栏）。 */
+    /** 恢复默认外观（界面风格、明暗模式、页面底色、金色渐变、悬浮底栏、两风格自定义）。 */
     fun resetAppearance() {
         persistAppearanceJob?.cancel()
         _state.value = _state.value.copy(
+            uiStyle = UiStyle.Default,
             themeMode = ThemeMode.System,
             backgroundOverride = null,
             goldStart = defaultAppColors.goldStart,
             goldEnd = defaultAppColors.goldEnd,
             floatingNavBar = false,
+            md3Seed = md3DefaultSeed,
+            md3Contrast = Md3Contrast.Standard,
+            miuixKeyColor = miuixDefaultKeyColor,
+            miuixPaletteStyle = MiuixPaletteStyle.TonalSpot,
+            miuixColorSpec = MiuixColorSpec.Spec2021,
+            miuixDynamicColor = false,
         )
         viewModelScope.launch {
             withContext(Dispatchers.IO) { appearance.reset() }
@@ -1250,6 +1368,60 @@ class AppViewModel(
     fun setFloatingNavBar(enabled: Boolean) {
         _state.value = _state.value.copy(floatingNavBar = enabled)
         viewModelScope.launch { withContext(Dispatchers.IO) { appearance.setFloatingNavBar(enabled) } }
+    }
+
+    /** 切换界面风格（立即生效并落盘）。 */
+    fun setUiStyle(style: UiStyle) {
+        _state.value = _state.value.copy(uiStyle = style)
+        viewModelScope.launch { withContext(Dispatchers.IO) { appearance.setUiStyle(style) } }
+    }
+
+    /** 设置 MD3 源色（hex，需为 #RRGGBB）。 */
+    fun setMd3Seed(hex: String) {
+        val parsed = parseHexColor(hex)
+        if (parsed == null) {
+            notice("颜色代码需要是 #RRGGBB 格式")
+            return
+        }
+        _state.value = _state.value.copy(md3Seed = parsed)
+        val code = formatHex(parsed)
+        viewModelScope.launch { withContext(Dispatchers.IO) { appearance.setMd3SeedHex(code) } }
+    }
+
+    /** 设置 MD3 对比度档位。 */
+    fun setMd3Contrast(contrast: Md3Contrast) {
+        _state.value = _state.value.copy(md3Contrast = contrast)
+        viewModelScope.launch { withContext(Dispatchers.IO) { appearance.setMd3Contrast(contrast) } }
+    }
+
+    /** 设置 Miuix 主题色（hex，需为 #RRGGBB）。 */
+    fun setMiuixKeyColor(hex: String) {
+        val parsed = parseHexColor(hex)
+        if (parsed == null) {
+            notice("颜色代码需要是 #RRGGBB 格式")
+            return
+        }
+        _state.value = _state.value.copy(miuixKeyColor = parsed)
+        val code = formatHex(parsed)
+        viewModelScope.launch { withContext(Dispatchers.IO) { appearance.setMiuixKeyHex(code) } }
+    }
+
+    /** 设置 Miuix 色板风格。 */
+    fun setMiuixPaletteStyle(style: MiuixPaletteStyle) {
+        _state.value = _state.value.copy(miuixPaletteStyle = style)
+        viewModelScope.launch { withContext(Dispatchers.IO) { appearance.setMiuixPaletteStyle(style) } }
+    }
+
+    /** 设置 Miuix 色彩规格。 */
+    fun setMiuixColorSpec(spec: MiuixColorSpec) {
+        _state.value = _state.value.copy(miuixColorSpec = spec)
+        viewModelScope.launch { withContext(Dispatchers.IO) { appearance.setMiuixColorSpec(spec) } }
+    }
+
+    /** Miuix 跟随系统壁纸取色开关。 */
+    fun setMiuixDynamicColor(enabled: Boolean) {
+        _state.value = _state.value.copy(miuixDynamicColor = enabled)
+        viewModelScope.launch { withContext(Dispatchers.IO) { appearance.setMiuixDynamicColor(enabled) } }
     }
 
     /**
@@ -2051,6 +2223,148 @@ class AppViewModel(
             _state.value = _state.value.copy(notice = "没有可用的浏览器，无法打开项目地址")
         }
     }
+
+    // ------------------------------------------------------------------ 诊断报告
+
+    /**
+     * 生成脱敏诊断包。
+     *
+     * 采集与压缩都在 IO 线程：请求日志可能上千条，崩溃堆栈动辄几十 KB，
+     * 在主线程拼字符串会直接掉帧。
+     *
+     * [onResult] 回传报告与错误信息（空串表示成功）。
+     */
+    fun buildDiagnostics(description: String, onResult: (DiagnosticReport?, String) -> Unit) {
+        viewModelScope.launch {
+            _state.value = _state.value.copy(busy = "正在生成诊断包")
+            val result = withContext(Dispatchers.IO) {
+                runCatching { DiagnosticReportBuilder.build(diagnosticInput(description), diagnosticSecrets()) }
+            }
+            _state.value = _state.value.copy(busy = "")
+            result.fold(
+                onSuccess = { onResult(it, "") },
+                onFailure = { onResult(null, it.message ?: "生成诊断包失败") },
+            )
+        }
+    }
+
+    /**
+     * 把诊断包写进缓存目录，供系统分享经 FileProvider 交付。
+     *
+     * 文件落在 `cacheDir/diagnostics/`（可被系统回收），不占用户存储。
+     */
+    fun prepareDiagnosticZip(report: DiagnosticReport, onReady: (File?) -> Unit) {
+        viewModelScope.launch {
+            val file = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = app.diagnosticDir().apply { mkdirs() }
+                    File(dir, report.zipFileName).apply { writeBytes(report.zipBytes) }
+                }.getOrNull()
+            }
+            onReady(file)
+        }
+    }
+
+    /**
+     * 打开预填好的 GitHub 新 Issue 页。
+     *
+     * 只预填标题与摘要正文，日志本体让用户手动把 zip 拖进附件框——
+     * 新 Issue 的 URL 长度有限（浏览器与 GitHub 都会在 8K 附近截断），塞日志必然失败。
+     */
+    fun openDiagnosticsIssue(report: DiagnosticReport) {
+        val title = "问题反馈：v${installedVersionName()} / ${android.os.Build.MODEL}"
+        val body = report.issueBody
+        val url = buildString {
+            append(PROJECT_URL)
+            append("/issues/new?title=")
+            append(urlEncode(title))
+            append("&body=")
+            append(urlEncode(body))
+        }
+        // 超长时按比例截断正文：宁可少一段模板，也不能让用户点开一个被截断到一半的正文
+        val safe = if (url.length <= ISSUE_URL_MAX_CHARS) {
+            url
+        } else {
+            val keep = (body.length * (ISSUE_URL_MAX_CHARS.toDouble() / url.length)).toInt().coerceAtLeast(200)
+            "$PROJECT_URL/issues/new?title=" + urlEncode(title) +
+                "&body=" + urlEncode(body.take(keep) + "\n\n（正文过长已截断，完整信息见附件诊断包）")
+        }
+        if (!openBrowser(safe)) {
+            _state.value = _state.value.copy(notice = "没有可用的浏览器，无法打开反馈页")
+        }
+    }
+
+    private fun diagnosticInput(description: String): DiagnosticInput {
+        val settings = engine.settings()
+        val security = engine.securitySettings()
+        val summary = engine.pool.summary()
+        val clients = engine.clientKeyStore.list()
+        val environment = buildList {
+            add("应用版本" to "${installedVersionName()}（build ${installedVersionCode()}）")
+            add("设备" to "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+            add(
+                "系统" to "Android ${android.os.Build.VERSION.RELEASE}（API ${android.os.Build.VERSION.SDK_INT}，" +
+                    "${android.os.Build.SUPPORTED_ABIS.firstOrNull().orEmpty()}）",
+            )
+            add("界面风格" to "${_state.value.uiStyle.name} / ${_state.value.themeMode.name}")
+            add("网关" to if (engine.isRunning()) "运行中，端口 ${settings.port}" else "已停止，端口 ${settings.port}")
+            add(
+                "供应商" to engine.providers().joinToString("、") {
+                    "${it.id}${if (it.enabled) "" else "(停用)"}=${it.accountCount}"
+                }.ifEmpty { "（无）" },
+            )
+            add(
+                "账号池" to "共 ${summary.total}，可用 ${summary.usable}，" +
+                    "上游禁用 ${summary.disabled}，人工停用 ${summary.disabledByUser}",
+            )
+            add(
+                "接入" to "局域网友好 ${settings.exposeLan}，无 Key 调用 ${settings.allowNoKey}，" +
+                    "客户端密钥 ${clients.size} 把",
+            )
+            add(
+                "安全" to "反审核脱敏 ${security.sanitizeEnabled}，提示词替换 ${security.promptRewriteEnabled}，" +
+                    "账号限速 ${security.minIntervalMillis}ms",
+            )
+            add(
+                "日志" to "详细日志 ${settings.verboseLogging}，调用记录 ${settings.callLoggingEnabled}，" +
+                    "保留 ${settings.logRetentionDays} 天，环形容量 ${settings.requestLogCapacity} 条",
+            )
+            add("容错" to "最大换号 ${settings.maxRotate} 次，预刷新窗口 ${settings.refreshSkewSeconds} 秒")
+            add("默认供应商" to settings.defaultProvider)
+        }
+        return DiagnosticInput(
+            environment = environment,
+            logLines = engine.requestLog.lines(),
+            crashes = CrashReporter.list(app).take(CrashReporter.MAX_FILES).map { CrashReporter.read(it) },
+            calls = engine.callLogStore.list(),
+            health = engine.healthWindowOf().snapshot(),
+            description = description,
+        )
+    }
+
+    /**
+     * 需要精确抹除的密钥原文：网关密钥、客户端密钥与自定义供应商的 API Key。
+     *
+     * 这些值大部分没有能靠正则识别的固定前缀（客户端密钥可被用户自填），
+     * 只靠脱敏规则必然漏，所以按「本机实际存在的值」逐个替换。
+     */
+    private fun diagnosticSecrets(): List<String> = buildList {
+        add(engine.settings().apiKey)
+        addAll(engine.clientKeyStore.list().map { it.secret })
+        addAll(engine.settingsRepository.loadCustomProviders().flatMap { it.apiKeys })
+    }.filter { it.isNotBlank() }
+
+    private fun urlEncode(text: String): String =
+        java.net.URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+
+    private fun installedVersionCode(): Long = runCatching {
+        val info = app.packageManager.getPackageInfo(app.packageName, 0)
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            info.longVersionCode
+        } else {
+            @Suppress("DEPRECATION") info.versionCode.toLong()
+        }
+    }.getOrDefault(0L)
 
     fun openReleasePage(url: String) {
         if (!openBrowser(url)) {

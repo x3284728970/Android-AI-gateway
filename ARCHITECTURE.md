@@ -104,21 +104,21 @@
 2. **对话模型代转写**：Antigravity / Loomy 把音频作为 `input_audio` part 发给模型，让它逐字复述。
    质量不如 ASR（长音频会漏字、专名易错），且**只在模型目录真的声明了音频输入时**才允许：
    - Antigravity：`fetchAvailableModels` 里的 `inputModalities`（兼容 `supportedInputModalities` / `input_modalities`）含 audio → `ProviderModel.extra["audio"]="1"`
-   - Loomy：`modalities.input` 含 audio → 同上
+   - Loomy：`modalities.input` 或 2.0 扁平 `input_modalities` 含 audio → 同上
 
 铁律：**目录没声明音频能力就不得硬塞给文本模型**。模型会静默丢掉音频并回一段与录音无关的文本，
 那是凭空编造。`audioCandidateRoutes` 里有原生端点的供应商排在前面，不指定 model 时不会被悄悄导向差链路。
 | `provider/antigravity/` | Google Antigravity（Gemini 协议）| **凭证策略见下文第 5 节，严禁回退**；额度查询完全对接 CLIProxyAPI |
 | `provider/codebuddy/` | 腾讯 WorkBuddy（国内 copilot.tencent.com / 国际 workbuddy.ai）| 上游拒绝非流式，必须 stream:true |
 | `provider/trae/` | 字节 Trae SOLO 通道（最重的协议转换）| |
-| `provider/loomy/` | 讯飞 Loomy（HTTP 200 + 业务码陷阱）| 模型目录 `modalities.input` 的 audio 位要采集，转写靠它路由 |
+| `provider/loomy/` | 讯飞 Loomy（HTTP 200 + 业务码陷阱）| 模型目录 `modalities.input`/扁平 `input_modalities` 的 audio 位要采集，转写靠它路由；2.0 起对话须带 `X-Loomy-Client` 等身份头与 `charset=utf-8` |
 | `provider/raccoon/` | 商汤小浣熊（`xiaohuanxiong.com`，web 通道，网页回调登录）| OpenAI 结构包在 `data` 里、`delta` 是字符串；字段用标准名（v2 是 LiteLLM 层，`max_new_tokens` 会被 500 拒）；有积分余额接口 |
 | `provider/custom/` | 任意 OpenAI 兼容中转站 | 一个 key = 一个账号 |
 | `store/KeyValueStore.kt` | 存储抽象（App 侧用 EncryptedSharedPreferences 实现）；`flush()` 默认空实现，供合并提交型存储强刷 | |
 | `store/BatchedKeyValueStore.kt` | 把 `logs/`、`usage/`、`clientkey/` 写入合并后交后台线程提交；凭证/设置/登录态仍同步落盘 | **读己所写**（未提交值先查内存）、**不丢写**（提交成功才按值摘除）、提交失败留待下轮不重试风暴；代价是提交窗口内的数据只存在内存里，靠 `flush()` 兜底 |
 | `store/SplitKeyValueStore.kt` | 按前缀把键路由到不同存储：日志与用量独立成文件，凭证/设置留主文件 | 每个加密文件每次提交都整份重写，日志与凭证同文件会让改一条设置也背上重写几 MB；`migrateLegacy()` 幂等搬运旧数据，标记固定在兜底存储 |
 | `security/` | `SecuritySettings`（脱敏/限速开关）、`RequestSanitizer`（system 提示词零宽字符脱敏 + 出网取证）、`AccountRateLimiter`（账号级最小间隔 + 抖动） | 只改 system 消息，不碰 user 输入 |
-| `usage/` | `CallLogStore`（调用记录，每条一键；超出 8K 摘要的完整原文溢出到缓存目录供详情页回读；`clearFullText()` 只清原文副本、保留记录）、`RequestLog`（环形运行日志，容量可运行期调整）、`StorageAudit`（按前缀统计占用，**并统计注入的缓存目录**） | 记录有容量淘汰与保留天数清理；溢出文件随删除/清空/过期清理/截断一并回收；**占用大头往往在文件系统而非键值存储**（更新包、溢出原文、崩溃日志），只算键值会让界面数字与系统「应用信息」差一个量级；`clearCaches()` 只清可清理项，凭证与调用记录不受影响；**请求与尝试分层计量**（`tries`/`retried` 是一次请求内的尝试数，不是请求数） |
+| `usage/` | `CallLogStore`（调用记录，每条一键；超出 8K 摘要的完整原文溢出到缓存目录供详情页回读；`clearFullText()` 只清原文副本、保留记录）、`RequestLog`（环形运行日志，容量可运行期调整）、`DiagnosticReportBuilder`（脱敏诊断包：ZIP + 预填 Issue 正文）、`StorageAudit`（按前缀统计占用，**并统计注入的缓存目录**） | 记录有容量淘汰与保留天数清理；溢出文件随删除/清空/过期清理/截断一并回收；**占用大头往往在文件系统而非键值存储**（更新包、溢出原文、崩溃日志、诊断包），只算键值会让界面数字与系统「应用信息」差一个量级；`clearCaches()` 只清可清理项，凭证与调用记录不受影响；**请求与尝试分层计量**（`tries`/`retried` 是一次请求内的尝试数，不是请求数）；诊断包**只放日志与摘要，不放请求/响应正文**，且先按已知密钥原文精确抹除再走 `PrivacyRedactor` 正则 |
 | `util/` | `CappedStringBuilder`（边收边截）、`CountFormat`、`JsonAccess`、`TimeWindow` | |
 | `update/` | `UpdateRepository`（Release JSON 解析，多线路竞争取先到）、`MirrorSpeedTest`（Range 探测 512KB 测带宽）、`ApkDownloader`（HEAD 取长度后分段并发下载，单段续传+重试）、`UpdateSources`（直连 + 4 条国内镜像的映射表） | 只登记实测支持 `206` 的镜像；镜像请求绕开用户代理（国内入口），直连尊重代理设置；任一线路失败只是少一个候选 |
 
@@ -135,7 +135,32 @@
 | `ui/ModelsScreen.kt` | 模型列表：点击复制、Q弹测速按钮 |
 | `ui/ResilienceScreen.kt` | 并发与容错设置页：并发闸门参数、重试退避、熔断器（每个对话框一个参数组） |
 | `ui/LogsScreen.kt` | 记录页：调用记录（详情可展开全文、大文本折叠）+ 请求日志（级别过滤/清空/容量设置在标签旁） |
+| `ui/DiagnosticsScreen.kt` | 问题反馈页：生成脱敏诊断包、逐文件预览、保存/分享/预填 GitHub Issue（构建见 core `DiagnosticReportBuilder`） |
 | `ui/Motion.kt` | 全局动效参数与Modifier |
+| `ui/theme/Theme.kt` | 主题入口 `AiGatewayTheme`：明暗模式、动态取色、界面风格分流（Default / Miuix / Md3） |
+| `ui/theme/Appearance.kt` | 外观令牌：`ThemeMode`、`UiStyle`、`AppColors`、`LocalAppColors`、`LocalUiStyle`，以及 `Md3Contrast` / `MiuixPaletteStyle` / `MiuixColorSpec` |
+| `ui/theme/MiuixStyle.kt` | Miuix（HyperOS）风格：把 miuix 组件库配色/形状映射成 Material3 令牌；自定义走 `ThemeController` Monet 模式 |
+| `ui/theme/Md3Style.kt` | MD3 风格：按官方色彩体系（源色→色调调色板→颜色角色）与官方圆角刻度生成 Material3 令牌 |
+
+**界面风格（`UiStyle`）**：主题设置页可切「默认」（自建黑金编辑排版）、「Miuix」（小米 HyperOS）与「Material 3」。
+三套风格共用全部页面与公共组件，差异只在主题令牌与 `ui/Components.kt` 里的分流：
+`AiGatewayTheme` 在 Miuix 下额外包一层 `top.yukonga.miuix.kmp.theme.MiuixTheme`，并把 HyperOS 配色同时映射成
+Material3 `ColorScheme`（页面取浅灰 `surface`、卡片取白色 `surfaceContainer`），因此四百多处现有 `colorScheme.xxx`
+不用改就跟着换色；在 MD3 下直接用官方 material-color-utilities 由源色生成 26 个颜色角色（Tonal Spot 变体），
+形状用官方圆角刻度（extraSmall 4 / small 8 / medium 12 / large 16 / extraLarge 28dp），卡片取 `surfaceContainerHighest`。
+`PageScaffold` 页头在 Miuix/MD3 下去掉金色下划线，`SectionCard` 换成各自的无描边卡片，
+`AppSwitch` 在 Miuix 下换成胶囊开关，底栏换成 miuix `NavigationBar` / Material3 `NavigationBar`，
+悬浮玻璃栏只属于默认风格。新增页面只需用公共组件，三套风格自动都成立。
+
+MD3 的「我的」页列表项（`MeScreen` 的 `EditorialRow` / `EditorialSwitchRow`）在 MD3 下换成
+M3 列表范式：每条独立填充卡片（`surfaceContainerHighest` + `shapes.large`）、左侧 40dp 圆形 tonal 图标座
+（`Md3ListIcon`，色相由源色按 `hueOffset` 旋转派生）、导航项带 chevron；去掉编号与「· ENGLISH」后缀。
+分组标题在 MD3 下也去英文后缀，分组内卡片间距 8dp；图标座色板生成见 `md3TonalIconColors`（`Md3Style.kt`）。
+
+**两风格的自定义设置（按各自官方设计文档）**：
+- MD3：源色（seed，默认 M3 基线紫 `#6750A4`）、对比度档位（官方 contrast level：标准 / 中 / 高）、动态取色（与默认风格共用开关）。
+- Miuix：主题色（默认 HyperOS 蓝 `#3482FF`）、色板风格（官方 Material 色板变体）、色彩规格（2021 / 2025）、跟随系统壁纸取色。
+- 默认值即两套风格的官方默认观感（不改走组件库自带配色 / M3 基线）；自定义项落在 `settings/appearance.*`，随「恢复默认外观」一并清掉。
 
 #### 模型目录流式加载（UI 交接要点）
 
@@ -155,7 +180,7 @@ TTL 缓存，保证真正重打上游；目录缓存仍保留最后一次成功�
 | `modelsError` | 整体异常 + 各失败供应商汇总（`供应商：原因`）；无账号时不报错，拉取失败即算失败 |
 
 可做的动画：按 `modelLoadStates` 画每供应商骨架屏、`Done` 后逐组点亮、`Failed` 组内错误态；
-`ModelsScreen` 现在的空态「还没有模型」在 `modelsLoading` 时应替换为骨架屏。
+`ModelsScreen` 的报错卡片会逐个列出 `Failed` 的供应商与原因（不只有汇总串的 `modelsError`）。
 注意：刷新发起时若已有旧目录，本次为静默刷新（不弹全屏 busy），旧数据先可见、新数据逐组替换。
 
 ### 存储键布局（EncryptedSharedPreferences）
@@ -169,9 +194,10 @@ settings/routing_groups.json       # 路由组与规则
 settings/model_pricing.json        # 模型价格表
 settings/middleware.json           # 请求改写（别名/system 追加/think 标签）
 clientkey/usage|window|cycle/...   # 密钥用量台账与限额窗口
-settings/provider/<id>.json        # 供应商设置（含 region 等 option）
+settings/provider/<id>.json        # 供应商设置（只含 enabled 与 options；旧版本的 defaultModel 已废除，读取时遇到残留会回写清掉）
 settings/proxy.json                # 代理配置（多套）与分流白名单
 settings/custom.json               # 自定义供应商配置
+settings/appearance.*              # 外观：明暗模式、动态取色、底色/金色 Hex、悬浮底栏、界面风格（uiStyle）、MD3 源色/对比度、Miuix 主题色/色板风格/色彩规格/跟随壁纸
 call/...                           # 调用日志
 ```
 
@@ -281,6 +307,27 @@ Google 对同一个 refresh_token 的高频 token 换新有风控。0.1.53~0.1.5
 - ⚠️ **agent host 分区域且与 OAuth host 不同**：国内 agent `trae-api-cn.mchost.guru`、额度 `api.trae.cn`、鉴权 `api.trae.com.cn`；国际 agent `trae-api-sg.mchost.guru`、额度 `ug-normal.trae.ai`、鉴权 `api.trae.ai`。国际版把 agent host 写成 `api.trae.ai` 会让对话与模型目录全部 **404**（该域上 `/api/agent/v3/llm_utils_chat`、`/api/ide/v1/get_detail_param` 都不存在）。额度接口版本段也不同：国内 v2、国际 v1。
 - `content` 必须是 `[{type:"text",text}]` 数组；`tools[].function.parameters` 必须是 JSON 字符串；`tool_choice` 只认字符串；assistant 的 `tool_calls[].function` 要改名 `function_call`。
 - 流内 `notify_usage.ide_credits` 是真实积分消耗，需回写账号池。
+- ⚠️ **`llm_utils_chat` 自 2026-12-21 起可能被端点级拒绝**：HTTP 403 JSON `{"code":4011,"message":"access_rejected [U002]"}`。
+  这不是账号问题、不是限流、不是凭证失效；分类为 `ErrorKind.ENDPOINT_REJECTED`（502 `upstream_endpoint_rejected`），
+  网关快速失败：不冷却账号、不计熔断、不换号、不刷 token。判据见 `TraeErrors.isEndpointRejected`（403 + JSON + `access_rejected`，不匹配裸 4011 / 429）。
+  流内 `event:error` 的 `4011 + access_rejected` 同样归 `ENDPOINT_REJECTED`（见 `SoloStreamError.kind`），对客文案统一走
+  `SoloStreamError.userMessage()`，不会落成「上游限流」。
+- ⚠️ **`create_agent_task` 自 2026-12-26 04:41 CST 起要带 SDK 两枚头 `X-Helios` + `X-Medusa`**：
+  缺任一或值为空串，Trae CN 网关会在进入模型前直接回 HTTP 403 `{"code":4011,"message":"access_rejected [U002]"}`；
+  两者一起带非空值即恢复 200 SSE（`TraeHeaders.agentTask`，值按同源 trace 生成；实测只校验「存在且非空」，
+  取值格式未验证）。这两枚头**不得下沉到 `solo`**：`llm_utils_chat` 即使补上仍 403。来源：magpie#2998 / dsh#301。
+- ⚠️ **同时（2026-12-26 起）`create_agent_task` 的 `available_tool_list` 必须 ≥ 10 项**：
+  空数组或过短同样回 403 `access_rejected [U002]`。官方 3.4.44 客户端发 113 个内置工具名；
+  本仓由 `TraeAgentTask.availableToolList` 保留真实工具名、不足 16 项用唯一占位槽
+  `__trae_client_tool_slot_<n>` 补齐（10/16 项均 200，0~9 项 403，见 traework2api-panel#44、
+  trae2api-hub#47、dsh-connect-trae 4.20.2）。占位槽不对应可调用工具，响应侧 `unwrapCall` 会丢弃。
+- 对话默认走官方桌面客户端的 `POST /api/agent/v3/create_agent_task`（`TraeChatTransport.AUTO`：CN + 无图 + 有密钥），
+  AES-256-GCM 加密体 + `TraeClient/TTNet` 3.4.38 头；失败属于 4011/access_rejected 类时回退 `llm_utils_chat`。
+  两条通道都被端点拒绝时**保留 `create_agent_task` 的那条错误**：legacy 的文案是固定套话，无脑回退会把它盖掉，
+  日志里就只剩「端点风控」、查不出本次真实拒绝原因。
+  根密钥在 `TraeAgentTaskKey`（掩码存放，来源见 THIRD-PARTY-NOTICES），`ProviderBootstrap` 注入。
+  同一 `session_id` 最多 3 轮，第 4 轮上游回流 `4000105`；收到且未产出时换新 session 同账号重发一次。
+  未实现：Max 模式 6 字段、图片上传三步链路（含图请求仍走 `llm_utils_chat`）、Global 仍走 `llm_utils_chat`。
 
 ### 讯飞 Loomy
 - **鉴权失败是 HTTP 200 + 业务码**（JSON 里 code 字段），不是 4xx。不做业务码判定会把错误 JSON 当正常回复透传。

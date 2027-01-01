@@ -712,12 +712,16 @@ class GatewayHttpServer(
                 if (failure != null) {
                     val elapsed = System.currentTimeMillis() - attemptStart
                     call.close()
-                    // 客户端问题（模型名/参数不对）不该连累供应商健康度，
-                    // 所以先判定 CLIENT 早返回，再决定是否计入熔断与指标。
-                    // QUEUE_WAIT 与 CLIENT 一样不换号：队列是全局共享的，换号必撞同一堵墙
-                    if (failure.kind == ErrorKind.CLIENT || failure.kind == ErrorKind.QUEUE_WAIT) {
+                    // 客户端问题（模型名/参数不对）与端点级拒绝不该连累供应商健康度；
+                    // QUEUE_WAIT 与 CLIENT 一样不换号：队列是全局共享的，换号必撞同一堵墙。
+                    if (failure.kind == ErrorKind.CLIENT ||
+                        failure.kind == ErrorKind.QUEUE_WAIT ||
+                        failure.kind == ErrorKind.ENDPOINT_REJECTED
+                    ) {
                         lastHttpStatus = call.status
-                        log("请求被上游拒绝（${currentRoute.providerId}/${account.nickname}）：${failure.message}")
+                        val rejectedLog =
+                            if (failure.kind == ErrorKind.ENDPOINT_REJECTED) "请求被上游端点拒绝" else "请求被上游拒绝"
+                        log("$rejectedLog（${currentRoute.providerId}/${account.nickname}）：${failure.message}")
                         if (engine.verboseLogging()) engine.logVerbose("返回原文", call.errorBody)
                         recordCall(
                             newCompletionId(), currentRoute.providerId, requestedModel, account.uid, account.nickname,
@@ -793,7 +797,8 @@ class GatewayHttpServer(
                     }
                     call.close()
 
-                    // 错误决策：客户端不可重试错误（400/审核）立即中断返回客户端，不重试不换家
+                    // 错误决策：客户端不可重试错误（400/审核）与端点级拒绝（403 access_rejected）立即中断返回客户端，
+                    // 不重试、不换家、不冷却、不计熔断
                     val decision = dev.aigw.core.failover.ClassifiedError(
                         statusCode = call.status,
                         errorCode = error.kind.name,
@@ -2014,13 +2019,10 @@ class GatewayHttpServer(
     /**
      * 「无 Key 调用」是否对该请求生效。
      *
-     * 本机总是生效；局域网暴露时只对本机生效——否则同网段任何设备（含任意网页）
-     * 都能直接刷你的额度。抽成纯函数是为了能直接测这几行判定，不必伪造来源 IP。
+     * 开关对局域网与本机一视同仁：开启后所有来源都免 Key。局域网暴露时若不想被任意
+     * 设备白嫖额度，应关闭该开关或改用 CORS 白名单限制网页来源。
      */
-    internal fun noKeyAllowedFor(remoteIp: String?, exposeLan: Boolean, allowNoKey: Boolean): Boolean {
-        if (!allowNoKey) return false
-        return isLoopbackAddress(remoteIp) || !exposeLan
-    }
+    internal fun noKeyAllowedFor(allowNoKey: Boolean): Boolean = allowNoKey
 
     private fun authorized(session: NanoHTTPD.IHTTPSession): Boolean = checkAuth(session).ok
 
@@ -2047,7 +2049,7 @@ class GatewayHttpServer(
 
         // 局域网暴露时「无 Key 调用」只对本机生效：否则同网段任何设备都能直接用你的额度。
         // 本机行为不变（不至于升级后自己的面板脚本/客户端突然连不上）。
-        if (noKeyAllowedFor(session.remoteIpAddress, settings.exposeLan, settings.allowNoKey)) {
+        if (noKeyAllowedFor(settings.allowNoKey)) {
             return AuthResult(true)
         }
         val expected = settings.apiKey
