@@ -68,11 +68,6 @@ class TraeProvider(
     private val catalogs = ConcurrentHashMap<String, TraeModelCatalog>()
 
     private fun chatClient(region: TraeRegion, userRegion: String = ""): TraeChatClient {
-        val host = TraeUpstream.of(region, userRegion).chatHost
-        return chatClients.computeIfAbsent(host) { TraeChatClient(version(), host) }
-    }
-
-    private fun chatClient(region: TraeRegion, userRegion: String = ""): TraeChatClient {
         val host = agentHost?.invoke(region) ?: TraeUpstream.of(region, userRegion).chatHost
         return chatClients.computeIfAbsent(host) {
             TraeChatClient(
